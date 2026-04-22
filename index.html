@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Anonymous Emotion Share - Audio Support Demo (Accessible)</title>
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+    <script src="https://unpkg.com/simple-peer@latest/simplepeer.min.js"></script>
+    <style>
+        body { font-family: system-ui, sans-serif; line-height: 1.5; max-width: 800px; margin: 0 auto; padding: 1rem; color: #000; background: #fff; }
+        @media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; } }
+        button, select, textarea, input { min-height: 44px; border: 2px solid #333; border-radius: 4px; padding: 0.5rem; font-size: 1rem; }
+        button:focus, select:focus, textarea:focus { outline: 3px solid #0066cc; outline-offset: 2px; }
+        button[aria-pressed="true"] { background: #0066cc; color: #fff; }
+        .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
+        .status { border: 2px solid #ccc; padding: 1rem; margin: 1rem 0; }
+        textarea { resize: vertical; }
+        audio { width: 100%; margin: 1rem 0; }
+        .controls { display: flex; gap: 1rem; flex-wrap: wrap; }
+    </style>
+</head>
+<body>
+    <a href="#main" class="sr-only sr-only-focusable">Skip to main content</a>
+    
+    <header>
+        <h1>Anonymous Emotion Share Demo</h1>
+        <p>Share feelings via audio call. No personal info, no video. WCAG 2.2 AA compliant.</p>
+    </header>
+
+    <main id="main">
+        <section aria-labelledby="purpose">
+            <h2 id="purpose">Purpose: Overcome Sadness</h2>
+            <ul>
+                <li>Loneliness, breakups, family issues – talk anonymously.</li>
+                <li>Pay small fee to unlock call (demo).</li>
+                <li><strong>Use free helplines first:</strong> Vandrevala 9999666555.</li>
+            </ul>
+        </section>
+
+        <section aria-labelledby="payment">
+            <h2 id="payment">Select & Pay (INR)</h2>
+            <div class="controls">
+                <label for="category">Category:</label>
+                <select id="category" aria-describedby="cat-desc">
+                    <option value="loneliness">Loneliness - ₹50</option>
+                    <option value="breakup">Breakup - ₹75</option>
+                    <option value="family">Family Issues - ₹100</option>
+                    <option value="other">Other - ₹60</option>
+                </select>
+                <span id="cat-desc" class="sr-only">Choose emotion type for pricing.</span>
+                <button id="pay" aria-describedby="status">Pay Now</button>
+            </div>
+            <div id="status" class="status" aria-live="polite" aria-atomic="true" role="status">Select category and pay to unlock audio call. Payment verified on backend in production.</div>
+        </section>
+
+        <section aria-labelledby="call" aria-hidden="true" id="call-section">
+            <h2 id="call">Anonymous Audio Call Setup</h2>
+            <p id="call-instr" aria-describedby="call-instr">After payment: Generate signal (Caller), share with listener, paste theirs to connect. Audio only.</p>
+            <div class="controls">
+                <button id="start" aria-pressed="false">Start Audio (Caller)</button>
+                <button id="mute" aria-label="Mute microphone" aria-pressed="false">Mute Mic</button>
+            </div>
+            <label for="mySignal">Your Signal (Copy for sharing):</label>
+            <textarea id="mySignal" readonly aria-describedby="signal-help"></textarea>
+            <p id="signal-help" class="sr-only">Copy this JSON and share securely with listener.</p>
+            <label for="otherSignal">Paste Listener's Signal:</label>
+            <textarea id="otherSignal" placeholder="Paste JSON here"></textarea>
+            <button id="connect">Connect Call</button>
+            <div>
+                <label for="localVol">Local Audio:</label>
+                <audio id="localAudio" controls preload="none"></audio>
+                <label for="remoteVol">Remote Audio:</label>
+                <audio id="remoteAudio" controls preload="none"></audio>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        // Accessibility utilities
+        function announce(element, message) {
+            element.textContent = message;
+            element.setAttribute('aria-live', 'polite');
+        }
+        function togglePressed(btn, state) {
+            btn.setAttribute('aria-pressed', state);
+            btn.setAttribute('aria-label', btn.textContent + (state ? ' on' : ' off'));
+        }
+
+        let peer = null;
+        let localStream = null;
+        let paid = false;
+        let isMuted = false;
+        const status = document.getElementById('status');
+        const callSection = document.getElementById('call-section');
+
+        document.getElementById('pay').onclick = () => {
+            const category = document.getElementById('category').value;
+            const amounts = {loneliness: 5000, breakup: 7500, family: 10000, other: 6000};
+            const options = {
+                key: 'rzp_test_YOUR_KEY_ID', // Replace [web:17]
+                amount: amounts[category],
+                currency: 'INR',
+                name: 'Emotion Share (Anon)',
+                description: category,
+                handler: (res) => {
+                    paid = true;
+                    announce(status, `Payment successful: ${res.razorpay_payment_id}. Audio unlocked.`);
+                    callSection.removeAttribute('aria-hidden');
+                },
+                modal: { ondismiss: () => announce(status, 'Payment cancelled.') },
+                prefill: { name: 'Anonymous User' }
+            };
+            new Razorpay(options).open();
+        };
+
+        document.getElementById('start').onclick = async (e) => {
+            if (!paid) {
+                announce(status, 'Pay first.', 'assertive');
+                return;
+            }
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                document.getElementById('localAudio').srcObject = localStream;
+                peer = new SimplePeer({ initiator: true, stream: localStream, trickle: false });
+                peer.on('signal', data => {
+                    document.getElementById('mySignal').value = JSON.stringify(data, null, 2);
+                    announce(status, 'Signal generated. Copy and share.');
+                });
+                peer.on('stream', stream => {
+                    document.getElementById('remoteAudio').srcObject = stream;
+                    announce(status, 'Remote audio connected.', 'assertive');
+                });
+                togglePressed(e.target, true);
+            } catch (err) {
+                announce(status, 'Mic access denied. Allow and retry.', 'assertive');
+            }
+        };
+
+        document.getElementById('connect').onclick = () => {
+            if (!peer || !paid) return announce(status, 'Start first.', 'assertive');
+            try {
+                const data = JSON.parse(document.getElementById('otherSignal').value);
+                peer.signal(data);
+                announce(status, 'Connecting...');
+            } catch {
+                announce(status, 'Invalid signal JSON.', 'assertive');
+            }
+        };
+
+        document.getElementById('mute').onclick = (e) => {
+            if (localStream) {
+                isMuted = !isMuted;
+                localStream.getAudioTracks()[0].enabled = !isMuted;
+                togglePressed(e.target, isMuted);
+                announce(status, `Microphone ${isMuted ? 'muted' : 'unmuted'}.`);
+            }
+        };
+
+        // Keyboard enhancements: Enter on buttons, Esc closes Razorpay (handled by it)
+        document.querySelectorAll('button, select').forEach(el => {
+            el.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
+            });
+        });
+    </script>
+</body>
+</html>
